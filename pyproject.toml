@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smelter-furnace-rag"
+version = "0.1.0"
+description = "Copper flash smelting furnace SOP dialog RAG, workshop classification ACL pruning, revision DAG expiration, and grounded checklist verification"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]

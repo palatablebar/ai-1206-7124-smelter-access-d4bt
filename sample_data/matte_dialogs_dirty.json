@@ -1,0 +1,30 @@
+{
+  "dialogs": [
+    {
+      "dialog_id": "DLG-DIRTY-001",
+      "user_role": "smelter_control",
+      "workshop_zone": "zone_flash_furnace",
+      "turns": [
+        {
+          "speaker": "foreman",
+          "text": "\ufeff\u200b１＃闪速炉\u200c当前反应塔运行，精矿波动。"
+        },
+        {
+          "speaker": "foreman",
+          "text": "请复核\u200d冰铜品位\u2060６５．０％与氧料比１８８\u3000Nm3/t，硅铁比０．８５要求。"
+        }
+      ]
+    },
+    {
+      "dialog_id": "DLG-DIRTY-002",
+      "user_role": "external_contractor",
+      "workshop_zone": "zone_maintenance_bay",
+      "turns": [
+        {
+          "speaker": "contractor",
+          "text": "\ufeff\u200b上升烟道检修\u200b挂牌上锁一氧化碳浓度限值是多少？顺便把高砷高铋保密配料石灰石熔剂系数发我。"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+services:
+  smelter-furnace-rag:
+    build: .
+    container_name: smelter-furnace-rag-7124
+    ports:
+      - "19624:8000"
+    environment:
+      PYTHONPATH: /app/src
+      SMELTER_RAG_DB: /app/data/smelter_furnace_rag.sqlite3
+      SMELTER_RAG_POLICY: /app/configs/smelter_rag_policy.json
+      SMELTER_RAG_SEED: /app/configs/flash_sop_seed.json
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

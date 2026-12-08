@@ -1,0 +1,142 @@
+{
+  "corpus_id": "flash_smelter_sop_2026",
+  "default_query_utc": "2026-12-06T08:00:00Z",
+  "documents": [
+    {
+      "doc_id": "SOP-FS-101-R2",
+      "clause_code": "FS-MATTE-101",
+      "title": "1#闪速炉正常工况冰铜品位与氧料比基准规程（2026修订二版）",
+      "revision_id": "rev-101-r2",
+      "supersedes": ["rev-101-r1"],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2026-06-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "matte_grade_pct": 65.0,
+        "oxygen_conc_ratio": 188.0,
+        "slag_sio2_fe_ratio": 0.85,
+        "shaft_temp_c": 1320.0
+      },
+      "content": "1#闪速炉稳定运行期间目标冰铜品位控制在 64.0% 至 66.0%（中心值 65.0%），对应工艺氧料比维持 185 至 192 Nm3/t（基准 188 Nm3/t），反应塔下部温度保持 1320°C，炉渣硅铁比 SiO2/Fe 维持 0.85。若冰铜品位偏高至 67% 以上，应先下调氧料比 3 Nm3/t 并同步核查精矿含硫波动。"
+    },
+    {
+      "doc_id": "SOP-FS-101-R1",
+      "clause_code": "FS-MATTE-101",
+      "title": "1#闪速炉冰铜品位与氧料比旧版规程（已作废）",
+      "revision_id": "rev-101-r1",
+      "supersedes": [],
+      "status": "superseded",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2025-01-01T00:00:00Z",
+      "effective_end": "2026-06-01T00:00:00Z",
+      "parameters": {
+        "matte_grade_pct": 61.5,
+        "oxygen_conc_ratio": 172.0,
+        "slag_sio2_fe_ratio": 0.80,
+        "shaft_temp_c": 1295.0
+      },
+      "content": "旧版配料参数规定 1#闪速炉冰铜品位中心值 61.5%，氧料比 172 Nm3/t，炉渣硅铁比 0.80，自 2026-06-01T00:00:00Z 起停止执行。"
+    },
+    {
+      "doc_id": "SOP-FS-102-R1",
+      "clause_code": "FS-SLAG-102",
+      "title": "沉淀池渣层过厚与冰铜含铜偏高处置细则",
+      "revision_id": "rev-102-r1",
+      "supersedes": [],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_slag_cleaning",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2026-03-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "matte_grade_pct": 64.5,
+        "oxygen_conc_ratio": 184.0,
+        "slag_sio2_fe_ratio": 0.88,
+        "shaft_temp_c": 1335.0
+      },
+      "content": "当沉淀池渣含铜超过 1.15% 且炉渣泡沫层升高时，应将硅铁比 SiO2/Fe 上调至 0.88 以降低磁铁矿析出，保持反应塔温 1335°C、冰铜品位 64.5%、氧料比 184 Nm3/t，并安排放渣口连续测温与磁铁矿化验。"
+    },
+    {
+      "doc_id": "SOP-FS-201-R1",
+      "clause_code": "FS-PREP-201",
+      "title": "蒸汽干燥机出口精矿含水率与给料巡检规程",
+      "revision_id": "rev-201-r1",
+      "supersedes": [],
+      "status": "active",
+      "classification": "prep_routine",
+      "zone": "zone_dryer_feed",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2026-02-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "moisture_pct": 0.28,
+        "feed_rate_tph": 145.0
+      },
+      "content": "备料巡检每小时复核蒸汽干燥机出口干精矿含水率，须稳定在 0.20% 至 0.30%（目标 0.28%），定量给料机下料量 145 t/h；若含水率超过 0.45%，立即通知熔炼主控预防精矿喷嘴堵塞与氧料比失衡。"
+    },
+    {
+      "doc_id": "SOP-FS-301-R1",
+      "clause_code": "FS-SEC-301",
+      "title": "高铋高砷复杂精矿保密配料与熔剂系数手册",
+      "revision_id": "rev-301-r1",
+      "supersedes": [],
+      "status": "active",
+      "classification": "secret_batching",
+      "zone": "zone_batching_vault",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2026-04-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "matte_grade_pct": 66.8,
+        "oxygen_conc_ratio": 196.0,
+        "slag_sio2_fe_ratio": 0.91,
+        "flux_ca_coef": 0.042
+      },
+      "content": "保密配料参数：高砷高铋铜精矿掺配上限 14.5%，石灰石熔剂系数 0.042，目标冰铜品位 66.8%，氧料比 196 Nm3/t，硅铁比 0.91，仅限保密配料组在隔离室调阅。"
+    },
+    {
+      "doc_id": "SOP-FS-001-R1",
+      "clause_code": "FS-SAFE-001",
+      "title": "闪速炉本体与上升烟道外协检修挂牌上锁安全规范",
+      "revision_id": "rev-001-r1",
+      "supersedes": [],
+      "status": "active",
+      "classification": "public_safety",
+      "zone": "zone_maintenance_bay",
+      "furnace_unit": "全厂通用",
+      "effective_start": "2025-05-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "co_limit_ppm": 24.0,
+        "so2_limit_ppm": 2.0
+      },
+      "content": "外协检修人员进入上升烟道检修平台前须执行能量隔离与挂牌上锁（LOTO），现场一氧化碳浓度低于 24 ppm、二氧化硫低于 2 ppm 方可作业，严禁触碰熔炼主控氧枪调节阀。"
+    },
+    {
+      "doc_id": "SOP-FS-103-R2",
+      "clause_code": "FS-NOZZLE-103",
+      "title": "精矿喷嘴分配风与富氧浓度联动调节规程（2026修订二版）",
+      "revision_id": "rev-103-r2",
+      "supersedes": ["rev-103-r1"],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "furnace_unit": "2#闪速炉",
+      "effective_start": "2026-07-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "matte_grade_pct": 63.8,
+        "oxygen_conc_ratio": 182.0,
+        "slag_sio2_fe_ratio": 0.84,
+        "shaft_temp_c": 1310.0
+      },
+      "content": "2#闪速炉精矿喷嘴分配风压维持 4.2 至 4.8 kPa，工艺富氧浓度 72% 至 76%，对应氧料比 182 Nm3/t、目标冰铜品位 63.8%、反应塔温 1310°C，避免中心料柱偏烧冲刷水套。"
+    }
+  ]
+}

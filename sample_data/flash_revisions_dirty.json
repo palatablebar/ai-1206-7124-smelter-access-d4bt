@@ -1,0 +1,56 @@
+{
+  "documents": [
+    {
+      "doc_id": "SOP-CYC-A",
+      "clause_code": "FS-CYC-901",
+      "title": "异常循环修订样本A",
+      "revision_id": "rev-cyc-a",
+      "supersedes": ["rev-cyc-b"],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "effective_start": "2026-01-01T00:00:00Z",
+      "effective_end": null,
+      "content": "包含循环修订依赖 A -> B -> A 的异常样本。"
+    },
+    {
+      "doc_id": "SOP-CYC-B",
+      "clause_code": "FS-CYC-901",
+      "title": "异常循环修订样本B",
+      "revision_id": "rev-cyc-b",
+      "supersedes": ["rev-cyc-a"],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "effective_start": "2026-01-01T00:00:00Z",
+      "effective_end": null,
+      "content": "包含循环修订依赖 B -> A 的异常样本。"
+    },
+    {
+      "doc_id": "SOP-BND-OLD",
+      "clause_code": "FS-MATTE-101",
+      "title": "2026-06-01T00:00:00Z 边界到期旧配料参数",
+      "revision_id": "rev-bnd-old",
+      "supersedes": [],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "effective_start": "2025-06-01T00:00:00Z",
+      "effective_end": "2026-06-01T00:00:00Z",
+      "content": "旧版配料参数：冰铜品位 61.5%，氧料比 172 Nm3/t。"
+    },
+    {
+      "doc_id": "SOP-BND-NEW",
+      "clause_code": "FS-MATTE-101",
+      "title": "2026-06-01T00:00:00Z 起效新版配料参数",
+      "revision_id": "rev-bnd-new",
+      "supersedes": ["rev-bnd-old"],
+      "status": "active",
+      "classification": "furnace_control",
+      "zone": "zone_flash_furnace",
+      "effective_start": "2026-06-01T00:00:00Z",
+      "effective_end": null,
+      "content": "新版配料参数：冰铜品位 65.0%，氧料比 188 Nm3/t，硅铁比 0.85。"
+    }
+  ]
+}

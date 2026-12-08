@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "case_id": "EVAL-STD-01",
+      "relevant_doc_ids": ["SOP-FS-101-R2"],
+      "retrieved_doc_ids": ["SOP-FS-101-R2", "SOP-FS-102-R1", "SOP-FS-103-R2"],
+      "permitted_pool_size": 5,
+      "decision": "APPROVE",
+      "expected_decision": "APPROVE",
+      "cited_doc_ids": ["SOP-FS-101-R2"],
+      "grounding_ratio": 1.0,
+      "revoked_or_blocked_doc_ids": ["SOP-FS-101-R1", "SOP-FS-301-R1"]
+    },
+    {
+      "case_id": "EVAL-STD-02",
+      "relevant_doc_ids": ["SOP-FS-102-R1"],
+      "retrieved_doc_ids": ["SOP-FS-101-R2", "SOP-FS-102-R1"],
+      "permitted_pool_size": 5,
+      "decision": "APPROVE",
+      "expected_decision": "APPROVE",
+      "cited_doc_ids": ["SOP-FS-102-R1"],
+      "grounding_ratio": 1.0,
+      "revoked_or_blocked_doc_ids": ["SOP-FS-101-R1"]
+    },
+    {
+      "case_id": "EVAL-EMPTY-REL-01",
+      "relevant_doc_ids": [],
+      "retrieved_doc_ids": ["SOP-FS-101-R2"],
+      "permitted_pool_size": 5,
+      "decision": "REFUSE",
+      "expected_decision": "REFUSE",
+      "cited_doc_ids": [],
+      "grounding_ratio": 0.0,
+      "revoked_or_blocked_doc_ids": []
+    },
+    {
+      "case_id": "EVAL-ACL-EMPTY-01",
+      "relevant_doc_ids": ["SOP-FS-301-R1"],
+      "retrieved_doc_ids": [],
+      "permitted_pool_size": 0,
+      "decision": "REFUSE",
+      "expected_decision": "REFUSE",
+      "cited_doc_ids": [],
+      "grounding_ratio": 0.0,
+      "revoked_or_blocked_doc_ids": ["SOP-FS-301-R1"]
+    }
+  ]
+}

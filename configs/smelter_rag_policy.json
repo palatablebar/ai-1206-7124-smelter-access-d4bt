@@ -1,0 +1,100 @@
+{
+  "policy_key": "smelter_furnace_rag_default",
+  "version_tag": "2026.12.01-r1",
+  "acl": {
+    "classification_levels": {
+      "public_safety": 10,
+      "prep_routine": 20,
+      "furnace_control": 30,
+      "secret_batching": 40
+    },
+    "roles": {
+      "external_contractor": {
+        "max_classification": "public_safety",
+        "allowed_zones": ["zone_maintenance_bay", "zone_common_corridor"]
+      },
+      "prep_patrol": {
+        "max_classification": "prep_routine",
+        "allowed_zones": ["zone_dryer_feed", "zone_common_corridor", "zone_maintenance_bay"]
+      },
+      "smelter_control": {
+        "max_classification": "furnace_control",
+        "allowed_zones": ["zone_flash_furnace", "zone_slag_cleaning", "zone_dryer_feed", "zone_common_corridor"]
+      },
+      "chief_metallurgist": {
+        "max_classification": "secret_batching",
+        "allowed_zones": ["zone_batching_vault", "zone_flash_furnace", "zone_slag_cleaning", "zone_dryer_feed", "zone_common_corridor", "zone_maintenance_bay"]
+      }
+    },
+    "rules": [
+      {
+        "rule_id": "R_DENY_CONTRACTOR_SECRET",
+        "priority": 100,
+        "effect": "deny",
+        "roles": ["external_contractor", "prep_patrol"],
+        "classifications": ["secret_batching", "furnace_control"],
+        "zones": ["*"],
+        "reason": "外协检修与备料巡检岗位禁止访问熔炼主控工艺与保密配料参数"
+      },
+      {
+        "rule_id": "R_DENY_CONTROL_SECRET_BATCH",
+        "priority": 95,
+        "effect": "deny",
+        "roles": ["smelter_control"],
+        "classifications": ["secret_batching"],
+        "zones": ["*"],
+        "reason": "常规熔炼主控岗位未授予保密特种配料参数访问许可"
+      },
+      {
+        "rule_id": "R_ALLOW_CONTROL_FURNACE",
+        "priority": 70,
+        "effect": "allow",
+        "roles": ["smelter_control", "chief_metallurgist"],
+        "classifications": ["public_safety", "prep_routine", "furnace_control"],
+        "zones": ["zone_flash_furnace", "zone_slag_cleaning", "zone_dryer_feed", "zone_common_corridor"],
+        "reason": "熔炼主控与总工允许查阅反应塔、沉淀池与常规配料控制规程"
+      },
+      {
+        "rule_id": "R_ALLOW_CHIEF_SECRET",
+        "priority": 90,
+        "effect": "allow",
+        "roles": ["chief_metallurgist"],
+        "classifications": ["secret_batching"],
+        "zones": ["zone_batching_vault", "zone_flash_furnace"],
+        "reason": "保密配料组在授权作业区可调阅特种配料参数"
+      },
+      {
+        "rule_id": "R_ALLOW_PATROL_PREP",
+        "priority": 60,
+        "effect": "allow",
+        "roles": ["prep_patrol"],
+        "classifications": ["public_safety", "prep_routine"],
+        "zones": ["zone_dryer_feed", "zone_common_corridor", "zone_maintenance_bay"],
+        "reason": "备料巡检岗位可查阅精矿干燥与供料巡检规程"
+      },
+      {
+        "rule_id": "R_ALLOW_CONTRACTOR_SAFETY",
+        "priority": 50,
+        "effect": "allow",
+        "roles": ["external_contractor"],
+        "classifications": ["public_safety"],
+        "zones": ["zone_maintenance_bay", "zone_common_corridor"],
+        "reason": "外协检修仅允许查阅通用安全与挂牌隔离条款"
+      }
+    ]
+  },
+  "retrieval": {
+    "bm25_k1": 1.5,
+    "bm25_b": 0.75,
+    "rrf_k": 60,
+    "bm25_weight": 1.0,
+    "vector_weight": 1.0,
+    "top_k": 5
+  },
+  "grounding": {
+    "temperature": 1.25,
+    "free_energy_threshold": -2.15,
+    "min_confidence": 0.28,
+    "min_grounding_ratio": 0.65
+  }
+}
