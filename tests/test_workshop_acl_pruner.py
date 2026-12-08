@@ -31,9 +31,78 @@ class TestWorkshopAclPruner(unittest.TestCase):
         permitted_ids = {d["doc_id"] for d in res.permitted_docs}
         blocked_ids = {b.doc_id for b in res.blocked_records}
 
-        self.assertEqual(permitted_ids, {"SOP-FS-001-R1"})
+        # SOP-FS-401-R1 is a public_safety maintenance card; the contractor keeps the document
+        # but its confidential maintenance steps are physically stripped before retrieval.
+        self.assertEqual(permitted_ids, {"SOP-FS-001-R1", "SOP-FS-401-R1"})
         self.assertIn("SOP-FS-301-R1", blocked_ids)
         self.assertIn("SOP-FS-101-R2", blocked_ids)
+
+        maint_doc = next(d for d in res.permitted_docs if d["doc_id"] == "SOP-FS-401-R1")
+        kept_step_ids = {s["step_id"] for s in maint_doc["maintenance_steps"]}
+        self.assertEqual(
+            kept_step_ids,
+            {"FS-MAINT-401-S1", "FS-MAINT-401-S2", "FS-MAINT-401-S3"},
+        )
+        blocked_step_map = {rec.step_id: rec for rec in res.blocked_steps}
+        self.assertEqual(
+            set(blocked_step_map),
+            {"FS-MAINT-401-S4", "FS-MAINT-401-S5", "FS-MAINT-401-S6"},
+        )
+        self.assertEqual(blocked_step_map["FS-MAINT-401-S6"].matched_rule_id, "R_DENY_CONTRACTOR_SECRET")
+        # Secret step instruction text must never survive into the permitted document payload.
+        sanitized = str(maint_doc)
+        self.assertNotIn("0.042", sanitized)
+        self.assertNotIn("掺配上限", sanitized)
+
+    def test_trusted_clearance_override_unlocks_scoped_classification(self) -> None:
+        ctx = WorkshopAccessContext(
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+            trusted_clearance_overrides=("furnace_control",),
+        )
+        res = self.pruner.prune(ctx, self.corpus["documents"])
+        maint_doc = next(d for d in res.permitted_docs if d["doc_id"] == "SOP-FS-401-R1")
+        kept_step_ids = {s["step_id"] for s in maint_doc["maintenance_steps"]}
+        # The grant releases only furnace_control; secret_batching remains isolated.
+        self.assertIn("FS-MAINT-401-S5", kept_step_ids)
+        self.assertNotIn("FS-MAINT-401-S6", kept_step_ids)
+        self.assertEqual(res.applied_clearance_overrides, ("furnace_control",))
+        blocked_step_map = {rec.step_id: rec for rec in res.blocked_steps}
+        self.assertNotIn("FS-MAINT-401-S5", blocked_step_map)
+        self.assertIn("FS-MAINT-401-S6", blocked_step_map)
+
+    def test_request_supplied_clearance_overrides_are_rejected(self) -> None:
+        # Direct client-side overrides must never be honored; only the vault may inject trusted ones.
+        ctx = WorkshopAccessContext(
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            clearance_overrides=("secret_batching",),
+        )
+        with self.assertRaises(AclPolicyError):
+            self.pruner.prune(ctx, self.corpus["documents"])
+
+    def test_step_level_cache_is_keyed_by_trusted_overrides(self) -> None:
+        plain_ctx = WorkshopAccessContext(
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+        )
+        granted_ctx = WorkshopAccessContext(
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+            trusted_clearance_overrides=("furnace_control",),
+        )
+        first = self.pruner.prune(plain_ctx, self.corpus["documents"])
+        second = self.pruner.prune(plain_ctx, self.corpus["documents"])
+        granted = self.pruner.prune(granted_ctx, self.corpus["documents"])
+        self.assertTrue(second.cache_hit)
+        self.assertFalse(granted.cache_hit)
+        plain_doc = next(d for d in first.permitted_docs if d["doc_id"] == "SOP-FS-401-R1")
+        granted_doc = next(d for d in granted.permitted_docs if d["doc_id"] == "SOP-FS-401-R1")
+        self.assertEqual(len(plain_doc["maintenance_steps"]), 3)
+        self.assertEqual(len(granted_doc["maintenance_steps"]), 4)
 
     def test_smelter_control_can_read_furnace_control_but_not_secret_batching(self) -> None:
         ctx = WorkshopAccessContext(user_role="smelter_control", workshop_zone="zone_flash_furnace")

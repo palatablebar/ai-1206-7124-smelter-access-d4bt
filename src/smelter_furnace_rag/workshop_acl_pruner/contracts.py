@@ -18,6 +18,7 @@ class WorkshopAccessContext:
     workshop_zone: str
     operator_id: str = "anon_operator"
     clearance_overrides: tuple[str, ...] = field(default_factory=tuple)
+    trusted_clearance_overrides: tuple[str, ...] = field(default_factory=tuple)
 
     def normalized(self) -> "WorkshopAccessContext":
         """Validate and normalize role and zone identifiers."""
@@ -27,11 +28,21 @@ class WorkshopAccessContext:
             raise AclPolicyError("user_role must be non-empty")
         if not zone:
             raise AclPolicyError("workshop_zone must be non-empty")
+        if self.clearance_overrides:
+            # Request payloads must never be able to self-elevate: only the clearance vault
+            # feeds trusted_clearance_overrides inside the workflow orchestrator.
+            raise AclPolicyError(
+                "clearance_overrides are vault-managed and cannot be supplied directly; "
+                "use trusted_clearance_overrides via the clearance grant vault"
+            )
         return WorkshopAccessContext(
             user_role=role,
             workshop_zone=zone,
             operator_id=self.operator_id.strip() or "anon_operator",
-            clearance_overrides=tuple(sorted({item.strip() for item in self.clearance_overrides if item.strip()})),
+            clearance_overrides=(),
+            trusted_clearance_overrides=tuple(
+                sorted({item.strip() for item in self.trusted_clearance_overrides if item.strip()})
+            ),
         )
 
 
@@ -82,6 +93,29 @@ class AclBlockedRecord:
 
 
 @dataclass(frozen=True)
+class AclBlockedStepRecord:
+    """Audit record for a confidential maintenance step pruned at step granularity."""
+
+    doc_id: str
+    step_id: str
+    classification: str
+    doc_zone: str
+    matched_rule_id: str
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize blocked step metadata (step secret text is never carried in the record)."""
+        return {
+            "doc_id": self.doc_id,
+            "step_id": self.step_id,
+            "classification": self.classification,
+            "doc_zone": self.doc_zone,
+            "matched_rule_id": self.matched_rule_id,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
 class AclPruneResult:
     """Output of pre-retrieval ACL pruning bound to a policy config_hash."""
 
@@ -91,6 +125,9 @@ class AclPruneResult:
     permitted_docs: tuple[dict[str, Any], ...]
     blocked_records: tuple[AclBlockedRecord, ...]
     cache_hit: bool
+    blocked_steps: tuple[AclBlockedStepRecord, ...] = ()
+    applied_clearance_overrides: tuple[str, ...] = ()
+    cache_fingerprint: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize pruning output and audit summary."""
@@ -102,5 +139,8 @@ class AclPruneResult:
             "permitted_count": len(self.permitted_docs),
             "blocked_count": len(self.blocked_records),
             "blocked_records": [rec.to_dict() for rec in self.blocked_records],
+            "blocked_step_count": len(self.blocked_steps),
+            "blocked_steps": [rec.to_dict() for rec in self.blocked_steps],
+            "applied_clearance_overrides": list(self.applied_clearance_overrides),
             "cache_hit": self.cache_hit,
         }

@@ -8,11 +8,14 @@ from typing import Any, Sequence
 
 from .contracts import (
     AclBlockedRecord,
+    AclBlockedStepRecord,
     AclPolicyError,
     AclPruneResult,
     AclRule,
     WorkshopAccessContext,
 )
+
+SPECIAL_GRANT_RULE_ID = "SPECIAL_CLEARANCE_GRANT"
 
 
 class WorkshopAclPrunerService:
@@ -23,7 +26,15 @@ class WorkshopAclPrunerService:
         self._levels: dict[str, int] = {}
         self._roles: dict[str, dict[str, Any]] = {}
         self._rules: tuple[AclRule, ...] = ()
-        self._cache: dict[tuple[str, str, str, tuple[str, ...], str], tuple[tuple[dict[str, Any], ...], tuple[AclBlockedRecord, ...]]] = {}
+        self._cache: dict[
+            tuple[str, str, str, tuple[str, ...], str],
+            tuple[
+                tuple[dict[str, Any], ...],
+                tuple[AclBlockedRecord, ...],
+                tuple[AclBlockedStepRecord, ...],
+                tuple[str, ...],
+            ],
+        ] = {}
         self._hits = 0
         self._misses = 0
         self._invalidations = 0
@@ -115,11 +126,25 @@ class WorkshopAclPrunerService:
 
     @staticmethod
     def _corpus_fingerprint(documents: Sequence[dict[str, Any]]) -> str:
-        """Hash document IDs, classifications, and zones to key ACL cache safely."""
-        pairs = [
-            (str(d.get("doc_id", "")), str(d.get("classification", "")), str(d.get("zone", "")))
-            for d in documents
-        ]
+        """Hash document IDs, classifications, zones, and step scopes to key ACL cache safely."""
+        pairs = []
+        for d in documents:
+            step_scopes = [
+                (
+                    str(s.get("step_id", "")),
+                    str(s.get("classification", d.get("classification", ""))),
+                )
+                for s in d.get("maintenance_steps", [])
+                if isinstance(s, dict)
+            ]
+            pairs.append(
+                (
+                    str(d.get("doc_id", "")),
+                    str(d.get("classification", "")),
+                    str(d.get("zone", "")),
+                    step_scopes,
+                )
+            )
         raw = json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
@@ -144,6 +169,17 @@ class WorkshopAclPrunerService:
                 False,
                 "ZONE_OUT_OF_SCOPE",
                 f"角色 {ctx.user_role} 未授权在作业区 {ctx.workshop_zone} 检索工艺规程",
+            )
+
+        # Vault-issued special clearance is strictly scoped to (operator, zone, classification)
+        # and overrides even high-priority deny rules; request payloads cannot reach this path.
+        if doc_cls in ctx.trusted_clearance_overrides and (
+            not doc_zone or "*" in role_zones or doc_zone == ctx.workshop_zone or doc_zone in role_zones
+        ):
+            return (
+                True,
+                SPECIAL_GRANT_RULE_ID,
+                f"特批放行：{ctx.operator_id} 在 {ctx.workshop_zone} 获得 {doc_cls} 限时授权",
             )
 
         # Evaluate sorted rules first so explicit high-priority deny/allow decides deterministically.
@@ -177,44 +213,107 @@ class WorkshopAclPrunerService:
             f"默认拒绝：角色 {ctx.user_role} 无权访问密级 {doc_cls}",
         )
 
+    def _evaluate_step(
+        self,
+        ctx: WorkshopAccessContext,
+        doc: dict[str, Any],
+        step: dict[str, Any],
+    ) -> tuple[bool, str, str]:
+        """Evaluate a single maintenance step, falling back to the owning document classification."""
+        step_cls = str(step.get("classification") or doc.get("classification") or "").strip()
+        step_as_doc = dict(doc)
+        step_as_doc["classification"] = step_cls
+        return self._evaluate_document(ctx, step_as_doc)
+
+    def _prune_document_steps(
+        self,
+        ctx: WorkshopAccessContext,
+        doc: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, list[AclBlockedStepRecord]]:
+        """Physically strip unauthorized maintenance steps before retrieval can score them."""
+        raw_steps = doc.get("maintenance_steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            return dict(doc), []
+
+        kept_steps: list[dict[str, Any]] = []
+        blocked_steps: list[AclBlockedStepRecord] = []
+        for step in raw_steps:
+            if not isinstance(step, dict):
+                continue
+            step_id = str(step.get("step_id") or "")
+            step_cls = str(step.get("classification") or doc.get("classification") or "").strip()
+            allowed, rule_id, reason = self._evaluate_step(ctx, doc, step)
+            if allowed:
+                kept_steps.append(dict(step))
+            else:
+                blocked_steps.append(
+                    AclBlockedStepRecord(
+                        doc_id=str(doc.get("doc_id") or ""),
+                        step_id=step_id,
+                        classification=step_cls,
+                        doc_zone=str(doc.get("zone") or ""),
+                        matched_rule_id=rule_id,
+                        reason=reason,
+                    )
+                )
+
+        if not kept_steps:
+            # Every step is out of scope: the document yields nothing executable for this operator.
+            return None, blocked_steps
+
+        sanitized = dict(doc)
+        sanitized["maintenance_steps"] = kept_steps
+        return sanitized, blocked_steps
+
+    def cache_fingerprint(
+        self,
+        context: WorkshopAccessContext,
+        documents: Sequence[dict[str, Any]],
+    ) -> tuple[str, str, str, tuple[str, ...], str]:
+        """Expose the compact O(n)-fingerprint cache key components used by hot-path callers."""
+        ctx = context.normalized()
+        return (
+            self._config_hash,
+            ctx.user_role,
+            ctx.workshop_zone,
+            ctx.trusted_clearance_overrides,
+            self._corpus_fingerprint(documents),
+        )
+
     def prune(
         self,
         context: WorkshopAccessContext,
         documents: Sequence[dict[str, Any]],
     ) -> AclPruneResult:
-        """Hard-prune unauthorized documents before any retrieval scoring runs."""
+        """Hard-prune unauthorized documents and confidential steps before any retrieval scoring runs."""
         ctx = context.normalized()
-        corpus_fp = self._corpus_fingerprint(documents)
-        cache_key = (
-            self._config_hash,
-            ctx.user_role,
-            ctx.workshop_zone,
-            ctx.clearance_overrides,
-            corpus_fp,
-        )
+        cache_key = self.cache_fingerprint(ctx, documents)
+        fingerprint = json.dumps(list(cache_key), sort_keys=True, separators=(",", ":"))
 
         cached = self._cache.get(cache_key)
         if cached is not None:
             self._hits += 1
-            permitted, blocked = cached
+            permitted, blocked, blocked_steps, applied = cached
             return AclPruneResult(
                 config_hash=self._config_hash,
                 user_role=ctx.user_role,
                 workshop_zone=ctx.workshop_zone,
                 permitted_docs=permitted,
                 blocked_records=blocked,
+                blocked_steps=blocked_steps,
+                applied_clearance_overrides=applied,
                 cache_hit=True,
+                cache_fingerprint=fingerprint,
             )
 
         self._misses += 1
         permitted_list: list[dict[str, Any]] = []
         blocked_list: list[AclBlockedRecord] = []
+        blocked_step_list: list[AclBlockedStepRecord] = []
 
         for doc in documents:
             allowed, rule_id, reason = self._evaluate_document(ctx, doc)
-            if allowed:
-                permitted_list.append(dict(doc))
-            else:
+            if not allowed:
                 blocked_list.append(
                     AclBlockedRecord(
                         doc_id=str(doc.get("doc_id") or ""),
@@ -224,10 +323,28 @@ class WorkshopAclPrunerService:
                         reason=reason,
                     )
                 )
+                continue
+
+            sanitized_doc, blocked_steps = self._prune_document_steps(ctx, doc)
+            blocked_step_list.extend(blocked_steps)
+            if sanitized_doc is None:
+                blocked_list.append(
+                    AclBlockedRecord(
+                        doc_id=str(doc.get("doc_id") or ""),
+                        classification=str(doc.get("classification") or ""),
+                        doc_zone=str(doc.get("zone") or ""),
+                        matched_rule_id="ALL_STEPS_BLOCKED",
+                        reason="文档全部检修步骤均超出岗位密级，无公开步骤可签发",
+                    )
+                )
+                continue
+            permitted_list.append(sanitized_doc)
 
         permitted_tuple = tuple(permitted_list)
         blocked_tuple = tuple(blocked_list)
-        self._cache[cache_key] = (permitted_tuple, blocked_tuple)
+        blocked_step_tuple = tuple(blocked_step_list)
+        applied_tuple = tuple(ctx.trusted_clearance_overrides)
+        self._cache[cache_key] = (permitted_tuple, blocked_tuple, blocked_step_tuple, applied_tuple)
 
         return AclPruneResult(
             config_hash=self._config_hash,
@@ -235,5 +352,8 @@ class WorkshopAclPrunerService:
             workshop_zone=ctx.workshop_zone,
             permitted_docs=permitted_tuple,
             blocked_records=blocked_tuple,
+            blocked_steps=blocked_step_tuple,
+            applied_clearance_overrides=applied_tuple,
             cache_hit=False,
+            cache_fingerprint=fingerprint,
         )

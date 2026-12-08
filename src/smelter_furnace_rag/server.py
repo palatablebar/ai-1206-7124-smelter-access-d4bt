@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from smelter_furnace_rag.charge_cite_ledger import LedgerError
+from smelter_furnace_rag.clearance_grant_vault import ClearanceGrantError
 from smelter_furnace_rag.flash_rev_resolver import RevisionCycleError, RevisionValidationError
 from smelter_furnace_rag.furnace_ground_check import GroundingError
 from smelter_furnace_rag.matte_dialog_lexer import DialogLexerError
@@ -26,11 +27,15 @@ ROUTE_CATALOG: list[dict[str, str]] = [
     {"method": "GET", "path": "/healthz", "description": "Service health, WAL mode, and active config_hash"},
     {"method": "GET", "path": "/routes", "description": "List all registered HTTP JSON endpoints"},
     {"method": "POST", "path": "/api/rag/ask", "description": "Multi-turn dialog lexing, ACL pruning, revision DAG, RRF fusion, and grounded checklist"},
+    {"method": "POST", "path": "/api/rag/maintenance-checklist", "description": "Issue contractor-safe public maintenance steps with step-level secret isolation and overreach interception"},
     {"method": "POST", "path": "/api/rag/acl-prune", "description": "Pre-retrieval workshop process-classification ACL pruning"},
     {"method": "POST", "path": "/api/rag/ground", "description": "Sentence-level checklist grounding verification and free-energy refusal"},
     {"method": "GET", "path": "/api/editions/state", "description": "Inspect active SOP/ACL edition version, config_hash, and history"},
     {"method": "POST", "path": "/api/editions/publish", "description": "Optimistic-locked edition publish with 3-module cache invalidation"},
     {"method": "POST", "path": "/api/editions/revoke", "description": "Optimistic-locked SOP revision revocation with cache invalidation"},
+    {"method": "POST", "path": "/api/clearance/grant", "description": "Grant a special clearance strictly scoped to operator, workshop zone, and classification"},
+    {"method": "POST", "path": "/api/clearance/revoke", "description": "Revoke a scoped clearance; all instances enforce it on their next ask"},
+    {"method": "GET", "path": "/api/clearance/state", "description": "Inspect clearance head version, active grants, and cache diagnostics"},
     {"method": "POST", "path": "/api/eval/rag", "description": "Offline Recall@k, MRR, citation faithfulness, and empty-set evaluation"},
     {"method": "GET", "path": "/api/ledger/chain", "description": "Verify and retrieve SHA-256 hash-chained citation and ACL audit ledger"},
 ]
@@ -111,7 +116,16 @@ def create_handler_class(workflow: SmelterWorkflow) -> type[BaseHTTPRequestHandl
                         "workshop_acl_pruner": workflow.acl_service.cache_stats(),
                         "flash_rev_resolver": workflow.rev_service.cache_stats(),
                         "charge_cite_ledger": workflow.ledger_service.cache_stats(),
+                        "clearance_grant_vault": workflow.clearance_service.cache_stats(),
                     }
+                    self._send_json(HTTPStatus.OK, payload)
+                    return
+
+                if path == "/api/clearance/state":
+                    state = workflow.clearance_service.sync()
+                    payload = state.to_dict()
+                    payload["all_grants"] = [g.to_dict() for g in workflow.clearance_service.list_grants()]
+                    payload["cache_stats"] = workflow.clearance_service.cache_stats()
                     self._send_json(HTTPStatus.OK, payload)
                     return
 
@@ -150,6 +164,43 @@ def create_handler_class(workflow: SmelterWorkflow) -> type[BaseHTTPRequestHandl
                         documents_override=body.get("documents"),
                     )
                     self._send_json(HTTPStatus.OK, result)
+                    return
+
+                if path == "/api/rag/maintenance-checklist":
+                    dialog = body.get("turns") if "turns" in body else body.get("dialog", body.get("question"))
+                    if dialog is None:
+                        raise BadRequestError("MISSING_DIALOG", "Field 'turns', 'dialog', or 'question' is required")
+                    user_role = str(body.get("user_role") or "").strip()
+                    workshop_zone = str(body.get("workshop_zone") or "").strip()
+                    if not user_role or not workshop_zone:
+                        raise BadRequestError("MISSING_ACL_CONTEXT", "'user_role' and 'workshop_zone' are required")
+                    result = workflow.ask_pipeline(
+                        dialog=dialog,
+                        user_role=user_role,
+                        workshop_zone=workshop_zone,
+                        operator_id=str(body.get("operator_id") or "http_contractor"),
+                        query_utc=body.get("query_utc"),
+                        top_k=int(body.get("top_k", 5)),
+                        documents_override=body.get("documents"),
+                    )
+                    # Contractor payload only exposes the public sheet and interception diagnostics.
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "config_hash": result["config_hash"],
+                            "clearance_version": result["clearance_version"],
+                            "query_utc": result["query_utc"],
+                            "maintenance_checklist": result["maintenance_checklist"],
+                            "acl_prune": {
+                                "permitted_doc_ids": result["acl_prune"]["permitted_doc_ids"],
+                                "blocked_step_count": result["acl_prune"]["blocked_step_count"],
+                                "blocked_steps": result["acl_prune"]["blocked_steps"],
+                                "applied_clearance_overrides": result["acl_prune"]["applied_clearance_overrides"],
+                            },
+                            "ledger_entry_id": (result["ledger_entry"] or {}).get("entry_id"),
+                            "overreach_ledger_entry_id": (result["overreach_ledger_entry"] or {}).get("entry_id"),
+                        },
+                    )
                     return
 
                 if path == "/api/rag/acl-prune":
@@ -228,6 +279,43 @@ def create_handler_class(workflow: SmelterWorkflow) -> type[BaseHTTPRequestHandl
                     self._send_json(HTTPStatus.OK, receipt.to_dict())
                     return
 
+                if path == "/api/clearance/grant":
+                    required = ("operator_id", "user_role", "workshop_zone", "classification")
+                    missing = [name for name in required if not str(body.get(name) or "").strip()]
+                    if missing:
+                        raise BadRequestError(
+                            "MISSING_CLEARANCE_SCOPE",
+                            f"Fields {', '.join(missing)} are required and must be non-empty",
+                        )
+                    receipt = workflow.grant_clearance(
+                        operator_id=str(body["operator_id"]),
+                        user_role=str(body["user_role"]),
+                        workshop_zone=str(body["workshop_zone"]),
+                        classification=str(body["classification"]),
+                        granted_by=str(body.get("granted_by") or "http_clearance_admin"),
+                        reason=str(body.get("reason") or "http clearance grant"),
+                    )
+                    self._send_json(HTTPStatus.OK, receipt)
+                    return
+
+                if path == "/api/clearance/revoke":
+                    required = ("operator_id", "workshop_zone", "classification")
+                    missing = [name for name in required if not str(body.get(name) or "").strip()]
+                    if missing:
+                        raise BadRequestError(
+                            "MISSING_CLEARANCE_SCOPE",
+                            f"Fields {', '.join(missing)} are required and must be non-empty",
+                        )
+                    receipt = workflow.revoke_clearance(
+                        operator_id=str(body["operator_id"]),
+                        workshop_zone=str(body["workshop_zone"]),
+                        classification=str(body["classification"]),
+                        revoked_by=str(body.get("revoked_by") or "http_clearance_admin"),
+                        reason=str(body.get("reason") or "http clearance revoke"),
+                    )
+                    self._send_json(HTTPStatus.OK, receipt)
+                    return
+
                 if path == "/api/eval/rag":
                     cases = body.get("cases")
                     if not isinstance(cases, list):
@@ -251,6 +339,7 @@ def create_handler_class(workflow: SmelterWorkflow) -> type[BaseHTTPRequestHandl
                 EditionValidationError,
                 EvalError,
                 LedgerError,
+                ClearanceGrantError,
                 StorageValidationError,
                 TypeError,
                 ValueError,

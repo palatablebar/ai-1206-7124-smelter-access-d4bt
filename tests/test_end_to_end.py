@@ -154,5 +154,131 @@ class TestEndToEndSmelterRag(unittest.TestCase):
             thread.join(timeout=2)
 
 
+    def test_contractor_maintenance_clearance_revoke_and_overreach_ledger(self) -> None:
+        """Mixed public/secret ask: public steps issue, secrets isolate, grants scope tightly, revoke hot-applies."""
+        second_workflow = SmelterWorkflow(db_path=self.db_path)
+        mixed_q = "外协检修上升烟道和精矿喷嘴，公开挂牌隔离怎么做？保密配料石灰石熔剂系数是多少？"
+
+        baseline = self.workflow.ask_pipeline(
+            dialog=mixed_q,
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+        )
+        report = baseline["maintenance_checklist"]
+        self.assertEqual(report["decision"], "PARTIAL_ISSUE")
+        self.assertEqual(report["public_step_count"], 3)
+        self.assertTrue(report["touched_overreach"])
+        self.assertIsNotNone(baseline["overreach_ledger_entry"])
+        self.assertEqual(baseline["overreach_ledger_entry"]["event_type"], "OVERREACH_INTERCEPTED")
+        self.assertNotIn("0.042", str(report))
+
+        # Grant via workflow one, exercise it via the second instance sharing the same WAL DB.
+        self.workflow.grant_clearance(
+            operator_id="ext_welder_01",
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            classification="furnace_control",
+            granted_by="workshop_director",
+            reason="nozzle pressure verification",
+        )
+        granted = second_workflow.ask_pipeline(
+            dialog=mixed_q,
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+        )
+        granted_ids = {s["step_id"] for s in granted["maintenance_checklist"]["issued_steps"]}
+        self.assertIn("FS-MAINT-401-S5", granted_ids)
+        self.assertNotIn("FS-MAINT-401-S6", granted_ids)
+
+        # Revoke and confirm the second instance enforces the new permission on its next ask.
+        self.workflow.revoke_clearance(
+            operator_id="ext_welder_01",
+            workshop_zone="zone_maintenance_bay",
+            classification="furnace_control",
+            revoked_by="workshop_director",
+            reason="window closed",
+        )
+        after = second_workflow.ask_pipeline(
+            dialog=mixed_q,
+            user_role="external_contractor",
+            workshop_zone="zone_maintenance_bay",
+            operator_id="ext_welder_01",
+        )
+        after_ids = {s["step_id"] for s in after["maintenance_checklist"]["issued_steps"]}
+        self.assertNotIn("FS-MAINT-401-S5", after_ids)
+        self.assertEqual(after["acl_prune"]["applied_clearance_overrides"], [])
+
+        chain = self.workflow.ledger_service.verify_chain()
+        self.assertTrue(chain.valid)
+        event_types = {e.event_type for e in self.workflow.ledger_service.list_entries(limit=1000)}
+        self.assertIn("CLEARANCE_GRANTED", event_types)
+        self.assertIn("CLEARANCE_REVOKED", event_types)
+        self.assertIn("OVERREACH_INTERCEPTED", event_types)
+
+    def test_http_maintenance_and_clearance_routes(self) -> None:
+        server = build_server(host="127.0.0.1", port=0, db_path=self.db_path)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            maint_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/rag/maintenance-checklist",
+                data=json.dumps(
+                    {
+                        "question": "上升烟道检修公开隔离步骤？保密配料熔剂系数？",
+                        "user_role": "external_contractor",
+                        "workshop_zone": "zone_maintenance_bay",
+                        "operator_id": "ext_http_01",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(maint_req, timeout=3) as resp:
+                maint_data = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("checklist_text", maint_data["maintenance_checklist"])
+                self.assertGreaterEqual(maint_data["maintenance_checklist"]["blocked_step_count"], 1)
+
+            grant_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/clearance/grant",
+                data=json.dumps(
+                    {
+                        "operator_id": "ext_http_01",
+                        "user_role": "external_contractor",
+                        "workshop_zone": "zone_maintenance_bay",
+                        "classification": "furnace_control",
+                        "reason": "http scoped grant",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(grant_req, timeout=3) as resp:
+                grant_data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(grant_data["action"], "GRANT")
+                self.assertEqual(grant_data["classification"], "furnace_control")
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/clearance/state", timeout=3) as resp:
+                state_data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(state_data["active_grant_count"], 1)
+
+            # Missing required scope fields must surface as HTTP 400.
+            bad_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/clearance/grant",
+                data=json.dumps({"operator_id": "ext_http_01"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as http_err:
+                urllib.request.urlopen(bad_req, timeout=3)
+            self.assertEqual(http_err.exception.code, 400)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
 if __name__ == "__main__":
     unittest.main()

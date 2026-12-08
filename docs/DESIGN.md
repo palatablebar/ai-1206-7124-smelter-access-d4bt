@@ -28,8 +28,15 @@ matte_dialog_lexer   smelter_edition_vault  slag_clause_fuser  smelter_rag_eval
 - **M4 `slag_clause_fuser`**：合法有效文档池上的 BM25 + 工艺参数余弦双路 RRF 秩融合检索器，支持批不变掩码批处理。
 - **M5 `furnace_ground_check`**：逐句事实与引用溯源核查器，叠加极值平移 Softmax 校准与 Helmholtz 自由能拒答判断。
 - **M6 `smelter_edition_vault`**：规程与策略版本仓库，在 `BEGIN IMMEDIATE` 事务中验证 `expected_version == active_version`，发布或作废后更新 `config_hash` 并同步向 `workshop_acl_pruner`、`flash_rev_resolver`、`charge_cite_ledger` 广播缓存失效。
-- **M7 `charge_cite_ledger`**：SHA-256 哈希链审计台账，关联 `config_hash` 缓存状态并支持原子导出。
+- **M7 `charge_cite_ledger`**：SHA-256 哈希链审计台账，关联 `config_hash` 缓存状态并支持原子导出。事件类型扩展为 `CHECKLIST_ISSUED` / `REFUSAL_ISSUED` / `ACL_BLOCKED` / `OVERREACH_INTERCEPTED` / `CLEARANCE_GRANTED` / `CLEARANCE_REVOKED`。
 - **M8 `smelter_rag_eval`**：离线评测引擎，按场景分类统计 Recall@k、MRR、引用忠实度、空相关集拒答率与无权限拦截准确率。
+- **M9 `clearance_grant_vault`**：基于 SQLite WAL 的特批仓库，授权严格限定 `(operator_id, workshop_zone, classification)` 三元组；维护单调递增 `head_version` 与活跃授权 SHA-256 `clearance_hash`，通过监听回调在 head 推进时失效 ACL 与检修核对单缓存。
+- **M10 `maintenance_checklist`**：外协检修核对单装配器与越权拦截器。步骤级裁剪在检索前完成，核对单只含公开可执行步骤；追问词法触及被隔离的保密步骤/文档时生成只含元数据的 `OverreachInterceptRecord`，并由工作流追加 `OVERREACH_INTERCEPTED` 台账事件。核对单结果按 ACL 指纹做有界热缓存（FIFO，上限 256 条）。
+
+### 2.1 万条规程热查询预算
+
+- 热路径上特批同步仅为一次索引化 head 单行读取；ACL 语料指纹每次 `prune` 只计算一次，并作为检修核对单热缓存键复用，避免重复 O(n) 扫描。
+- `scripts/scale_benchmark.py` 在 10000 文档语料上对比基线与增强热查询：中位数时延与 `tracemalloc` 峰值内存均要求 ≤ 基线的 1.2 倍，同时断言保密参数零泄漏。
 
 ## 3. 并发与缓存一致性机制
 

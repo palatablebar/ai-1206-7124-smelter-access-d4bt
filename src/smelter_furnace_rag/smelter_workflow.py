@@ -7,8 +7,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from smelter_furnace_rag.charge_cite_ledger import ChargeCiteLedgerService
+from smelter_furnace_rag.clearance_grant_vault import (
+    ClearanceChangeReceipt,
+    ClearanceGrantVaultService,
+)
 from smelter_furnace_rag.flash_rev_resolver import FlashRevResolverService
 from smelter_furnace_rag.furnace_ground_check import FurnaceGroundCheckService
+from smelter_furnace_rag.maintenance_checklist import MaintenanceChecklistService
 from smelter_furnace_rag.matte_dialog_lexer import MatteDialogLexerService
 from smelter_furnace_rag.slag_clause_fuser import BatchQueryItem, SlagClauseFuserService
 from smelter_furnace_rag.smelter_edition_vault import SmelterEditionVaultService
@@ -58,6 +63,16 @@ class SmelterWorkflow:
         )
         self.rev_service = FlashRevResolverService(config_hash=state.config_hash)
         self.ledger_service = ChargeCiteLedgerService(db=self.db, config_hash=state.config_hash)
+        self.clearance_service = ClearanceGrantVaultService(db=self.db)
+        self.maintenance_service = MaintenanceChecklistService()
+
+        # A grant/revoke head bump must immediately invalidate every cached ACL decision and
+        # maintenance sheet, so all workflow instances honor the new permission set on next ask.
+        def _on_clearance_change(_clearance_state: object) -> None:
+            self.acl_service.invalidate_cache()
+            self.maintenance_service.invalidate_cache()
+
+        self.clearance_service.register_listener(_on_clearance_change)
 
         ret_cfg = state.policy.get("retrieval", {})
         self.fuser_service = SlagClauseFuserService(
@@ -97,21 +112,41 @@ class SmelterWorkflow:
     ) -> dict[str, Any]:
         """Execute full RAG pipeline: lex -> ACL prune -> revision DAG -> RRF -> ground -> ledger."""
         state = self.vault_service.get_state()
+        # Hot-sync scoped clearances: a grant/revoke committed by any instance takes effect
+        # on the next ask because the head version check is an O(1) indexed SQLite read.
+        clearance_state = self.clearance_service.sync()
         corpus_docs = list(documents_override) if documents_override is not None else list(state.corpus.get("documents", []))
         effective_utc = query_utc or str(state.corpus.get("default_query_utc") or "2026-12-06T08:00:00Z")
         ret_top_k = int(top_k or state.policy.get("retrieval", {}).get("top_k", 5))
 
         lexed = self.lexer_service.lex_dialog(dialog)
+        known_classifications = set(state.policy["acl"].get("classification_levels", {}).keys())
+        trusted_overrides = self.clearance_service.resolve_overrides(
+            operator_id=operator_id,
+            workshop_zone=workshop_zone,
+            known_classifications=tuple(known_classifications),
+        )
         acl_ctx = WorkshopAccessContext(
             user_role=user_role,
             workshop_zone=workshop_zone,
             operator_id=operator_id,
+            trusted_clearance_overrides=trusted_overrides,
         )
         acl_res = self.acl_service.prune(acl_ctx, corpus_docs)
         rev_res = self.rev_service.resolve(
             documents=acl_res.permitted_docs,
             query_utc=effective_utc,
             raise_on_cycle=False,
+        )
+
+        # Contractor maintenance sheet: only public steps survive the pre-retrieval step prune.
+        # The ACL fingerprint is computed once inside prune() and reused as the hot-sheet cache key.
+        maintenance_report = self.maintenance_service.build_report(
+            query_terms=lexed.normalized_terms(),
+            permitted_docs=acl_res.permitted_docs,
+            blocked_docs=acl_res.blocked_records,
+            blocked_steps=acl_res.blocked_steps,
+            acl_fingerprint=acl_res.cache_fingerprint,
         )
 
         acl_blocked_all = len(acl_res.permitted_docs) == 0 and len(acl_res.blocked_records) > 0
@@ -139,6 +174,7 @@ class SmelterWorkflow:
             event_type = "CHECKLIST_ISSUED"
 
         ledger_entry = None
+        overreach_ledger_entry = None
         if record_ledger:
             ledger_entry = self.ledger_service.record_event(
                 event_type=event_type,
@@ -152,24 +188,117 @@ class SmelterWorkflow:
                     "clean_query": lexed.clean_combined,
                     "cited_doc_ids": list(ground_res.cited_doc_ids),
                     "blocked_acl_doc_ids": [rec.doc_id for rec in acl_res.blocked_records],
+                    "blocked_step_ids": [rec.step_id for rec in acl_res.blocked_steps],
                     "blocked_rev_doc_ids": [rec.doc_id for rec in rev_res.blocked_revisions],
+                    "applied_clearance_overrides": list(acl_res.applied_clearance_overrides),
+                    "maintenance_decision": maintenance_report.decision,
+                    "public_step_count": maintenance_report.public_step_count,
                     "grounding_ratio": ground_res.grounding_ratio,
                     "free_energy": ground_res.calibration.free_energy,
                     "refusal_reason": ground_res.refusal_reason,
                 },
             )
+            # A follow-up that touches pruned content is itself an overreach event in the chain.
+            if maintenance_report.touched_overreach:
+                overreach_ledger_entry = self.ledger_service.record_event(
+                    event_type="OVERREACH_INTERCEPTED",
+                    user_role=user_role,
+                    workshop_zone=workshop_zone,
+                    decision="INTERCEPTED",
+                    config_hash=state.config_hash,
+                    payload={
+                        "operator_id": operator_id,
+                        "query_utc": effective_utc,
+                        "clean_query": lexed.clean_combined,
+                        "intercepts": [rec.to_dict() for rec in maintenance_report.overreach_intercepts],
+                        "clearance_version": clearance_state.head_version,
+                    },
+                )
 
         return {
             "active_version": state.active_version,
             "config_hash": state.config_hash,
+            "clearance_version": clearance_state.head_version,
             "query_utc": effective_utc,
             "lexer": lexed.to_dict(),
             "acl_prune": acl_res.to_dict(),
             "revision_resolve": rev_res.to_dict(),
             "fusion": fusion_res.to_dict(),
             "grounding": ground_res.to_dict(),
+            "maintenance_checklist": maintenance_report.to_dict(),
             "ledger_entry": ledger_entry.to_dict() if ledger_entry else None,
+            "overreach_ledger_entry": overreach_ledger_entry.to_dict() if overreach_ledger_entry else None,
         }
+
+    def grant_clearance(
+        self,
+        operator_id: str,
+        user_role: str,
+        workshop_zone: str,
+        classification: str,
+        granted_by: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Grant a strictly (operator, zone, classification) scoped clearance and audit it."""
+        state = self.vault_service.get_state()
+        known = set(state.policy["acl"].get("classification_levels", {}).keys())
+        receipt = self.clearance_service.grant(
+            operator_id=operator_id,
+            user_role=user_role,
+            workshop_zone=workshop_zone,
+            classification=classification,
+            granted_by=granted_by,
+            reason=reason,
+            known_classifications=known,
+        )
+        self._record_clearance_event("CLEARANCE_GRANTED", receipt, granted_by, reason, state.config_hash)
+        return receipt.to_dict()
+
+    def revoke_clearance(
+        self,
+        operator_id: str,
+        workshop_zone: str,
+        classification: str,
+        revoked_by: str,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Revoke a scoped clearance; the next ask on every instance immediately enforces it."""
+        state = self.vault_service.get_state()
+        receipt = self.clearance_service.revoke(
+            operator_id=operator_id,
+            workshop_zone=workshop_zone,
+            classification=classification,
+            revoked_by=revoked_by,
+            reason=reason,
+        )
+        self._record_clearance_event("CLEARANCE_REVOKED", receipt, revoked_by, reason, state.config_hash)
+        return receipt.to_dict()
+
+    def _record_clearance_event(
+        self,
+        event_type: str,
+        receipt: ClearanceChangeReceipt,
+        actor: str,
+        reason: str,
+        config_hash: str,
+    ) -> None:
+        """Append a tamper-evident ledger entry for a clearance grant or revocation."""
+        self.ledger_service.record_event(
+            event_type=event_type,
+            user_role="clearance_admin",
+            workshop_zone=receipt.workshop_zone,
+            decision=receipt.action,
+            config_hash=config_hash,
+            payload={
+                "grant_id": receipt.grant_id,
+                "operator_id": receipt.operator_id,
+                "classification": receipt.classification,
+                "clearance_version": receipt.clearance_version,
+                "clearance_hash": receipt.clearance_hash,
+                "actor": actor,
+                "reason": reason,
+            },
+        )
 
     def run_demo(self) -> dict[str, Any]:
         """Run standard multi-turn flash smelter foreman inquiry and verify ledger chain."""
@@ -192,6 +321,8 @@ class SmelterWorkflow:
                 "workshop_acl_pruner": self.acl_service.cache_stats(),
                 "flash_rev_resolver": self.rev_service.cache_stats(),
                 "charge_cite_ledger": self.ledger_service.cache_stats(),
+                "clearance_grant_vault": self.clearance_service.cache_stats(),
+                "maintenance_checklist": self.maintenance_service.cache_stats(),
             },
         }
 

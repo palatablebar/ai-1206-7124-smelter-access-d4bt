@@ -36,6 +36,40 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--query-utc", default=None, help="ISO-8601 UTC query timestamp")
     ask_parser.add_argument("--top-k", type=int, default=5, help="Maximum retrieved clauses")
 
+    maint_parser = subparsers.add_parser(
+        "maintenance",
+        help="Issue a contractor-safe maintenance checklist with step-level secret isolation",
+    )
+    maint_parser.add_argument("--input", help="Path to JSON payload containing turns/dialog")
+    maint_parser.add_argument(
+        "--question",
+        default="外协检修上升烟道与精矿喷嘴，公开隔离步骤怎么做？保密配料怎么掺配？",
+        help="Inline mixed public/secret maintenance question",
+    )
+    maint_parser.add_argument("--role", default="external_contractor", help="Workshop operator role")
+    maint_parser.add_argument("--zone", default="zone_maintenance_bay", help="Workshop zone identifier")
+    maint_parser.add_argument("--operator-id", default="ext_welder_01", help="Operator identifier")
+    maint_parser.add_argument("--query-utc", default=None, help="ISO-8601 UTC query timestamp")
+
+    clr_parser = subparsers.add_parser("clearance", help="Manage scoped special-clearance grants")
+    clr_sub = clr_parser.add_subparsers(dest="clearance_action", required=True)
+    clr_sub.add_parser("state", help="Show clearance head version, hash, and active grants")
+
+    grant_parser = clr_sub.add_parser("grant", help="Grant clearance limited to operator, zone, classification")
+    grant_parser.add_argument("--operator-id", required=True, help="Grantee operator identifier")
+    grant_parser.add_argument("--role", required=True, help="Grantee workshop role")
+    grant_parser.add_argument("--zone", required=True, help="Workshop zone the grant is limited to")
+    grant_parser.add_argument("--classification", required=True, help="Classification the grant is limited to")
+    grant_parser.add_argument("--granted-by", default="cli_clearance_admin", help="Administrator actor")
+    grant_parser.add_argument("--reason", required=True, help="Grant justification")
+
+    revoke_parser = clr_sub.add_parser("revoke", help="Revoke an operator/zone/classification scoped grant")
+    revoke_parser.add_argument("--operator-id", required=True, help="Grantee operator identifier")
+    revoke_parser.add_argument("--zone", required=True, help="Workshop zone the grant was limited to")
+    revoke_parser.add_argument("--classification", required=True, help="Classification the grant was limited to")
+    revoke_parser.add_argument("--revoked-by", default="cli_clearance_admin", help="Administrator actor")
+    revoke_parser.add_argument("--reason", required=True, help="Revocation justification")
+
     ed_parser = subparsers.add_parser("edition", help="Inspect, publish, or revoke SOP editions")
     ed_sub = ed_parser.add_subparsers(dest="edition_action", required=True)
     ed_sub.add_parser("state", help="Show active edition version, config_hash, and history")
@@ -108,6 +142,69 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             _print_json(result)
             return 0
+
+        if args.command == "maintenance":
+            if args.input:
+                doc = load_json_file(Path(args.input))
+                dialog = doc.get("turns") or doc.get("dialog") or doc.get("question")
+                if dialog is None:
+                    raise ValueError("Input JSON must contain 'turns', 'dialog', or 'question'")
+                result = workflow.ask_pipeline(
+                    dialog=dialog,
+                    user_role=str(doc.get("user_role") or args.role),
+                    workshop_zone=str(doc.get("workshop_zone") or args.zone),
+                    operator_id=str(doc.get("operator_id") or args.operator_id),
+                    query_utc=doc.get("query_utc") or args.query_utc,
+                )
+            else:
+                result = workflow.ask_pipeline(
+                    dialog=args.question,
+                    user_role=args.role,
+                    workshop_zone=args.zone,
+                    operator_id=args.operator_id,
+                    query_utc=args.query_utc,
+                )
+            _print_json(
+                {
+                    "maintenance_checklist": result["maintenance_checklist"],
+                    "acl_prune_summary": {
+                        "permitted_doc_ids": result["acl_prune"]["permitted_doc_ids"],
+                        "blocked_steps": result["acl_prune"]["blocked_steps"],
+                        "applied_clearance_overrides": result["acl_prune"]["applied_clearance_overrides"],
+                    },
+                    "overreach_ledger_entry": result["overreach_ledger_entry"],
+                }
+            )
+            return 0
+
+        if args.command == "clearance":
+            if args.clearance_action == "state":
+                state = workflow.clearance_service.sync()
+                payload = state.to_dict()
+                payload["all_grants"] = [g.to_dict() for g in workflow.clearance_service.list_grants()]
+                _print_json(payload)
+                return 0
+            if args.clearance_action == "grant":
+                receipt = workflow.grant_clearance(
+                    operator_id=args.operator_id,
+                    user_role=args.role,
+                    workshop_zone=args.zone,
+                    classification=args.classification,
+                    granted_by=args.granted_by,
+                    reason=args.reason,
+                )
+                _print_json(receipt)
+                return 0
+            if args.clearance_action == "revoke":
+                receipt = workflow.revoke_clearance(
+                    operator_id=args.operator_id,
+                    workshop_zone=args.zone,
+                    classification=args.classification,
+                    revoked_by=args.revoked_by,
+                    reason=args.reason,
+                )
+                _print_json(receipt)
+                return 0
 
         if args.command == "edition":
             if args.edition_action == "state":

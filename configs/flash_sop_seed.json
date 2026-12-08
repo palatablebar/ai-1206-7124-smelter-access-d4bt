@@ -137,6 +137,68 @@
         "shaft_temp_c": 1310.0
       },
       "content": "2#闪速炉精矿喷嘴分配风压维持 4.2 至 4.8 kPa，工艺富氧浓度 72% 至 76%，对应氧料比 182 Nm3/t、目标冰铜品位 63.8%、反应塔温 1310°C，避免中心料柱偏烧冲刷水套。"
+    },
+    {
+      "doc_id": "SOP-FS-401-R1",
+      "clause_code": "FS-MAINT-401",
+      "title": "1#闪速炉上升烟道与精矿喷嘴停机检修作业卡（公开/保密混排）",
+      "revision_id": "rev-401-r1",
+      "supersedes": [],
+      "status": "active",
+      "classification": "public_safety",
+      "zone": "zone_maintenance_bay",
+      "furnace_unit": "1#闪速炉",
+      "effective_start": "2026-05-01T00:00:00Z",
+      "effective_end": null,
+      "parameters": {
+        "co_limit_ppm": 24.0,
+        "so2_limit_ppm": 2.0
+      },
+      "content": "本作业卡面向外协检修，公开安全隔离步骤可直接执行；涉及保密配料条件与熔炼主控参数的步骤仅限授权岗位，检索前按步骤密级裁剪。",
+      "maintenance_steps": [
+        {
+          "step_id": "FS-MAINT-401-S1",
+          "classification": "public_safety",
+          "depends_on_secret": false,
+          "safety_limits": {"co_limit_ppm": 24.0, "so2_limit_ppm": 2.0},
+          "instruction": "办理上升烟道检修工作票，执行能量隔离与挂牌上锁（LOTO），确认一氧化碳低于 24 ppm、二氧化硫低于 2 ppm 后方可进入检修平台。"
+        },
+        {
+          "step_id": "FS-MAINT-401-S2",
+          "classification": "public_safety",
+          "depends_on_secret": false,
+          "safety_limits": {},
+          "instruction": "断开精矿喷嘴分配风手动阀并加装盲板，挂'禁止合闸'警示牌，由车间监护人现场复核盲板编号。"
+        },
+        {
+          "step_id": "FS-MAINT-401-S3",
+          "classification": "public_safety",
+          "depends_on_secret": false,
+          "safety_limits": {},
+          "instruction": "拆除上升烟道人孔并自然通风冷却，作业期间持续监测气体浓度，撤离通道保持畅通。"
+        },
+        {
+          "step_id": "FS-MAINT-401-S4",
+          "classification": "prep_routine",
+          "depends_on_secret": false,
+          "safety_limits": {"moisture_pct": 0.30},
+          "instruction": "确认蒸汽干燥机停机并锁定定量给料机，复核出口干精矿含水率记录不高于 0.30%，防止带料重启污染喷嘴。"
+        },
+        {
+          "step_id": "FS-MAINT-401-S5",
+          "classification": "furnace_control",
+          "depends_on_secret": true,
+          "safety_limits": {"air_pressure_kpa": 4.8},
+          "instruction": "恢复时由熔炼主控按 4.2 至 4.8 kPa 区间整定精矿喷嘴分配风压并联动富氧浓度，外协人员不得操作氧枪调节阀。"
+        },
+        {
+          "step_id": "FS-MAINT-401-S6",
+          "classification": "secret_batching",
+          "depends_on_secret": true,
+          "safety_limits": {"flux_ca_coef": 0.042},
+          "instruction": "复产高砷高铋复杂精矿时按保密配料手册核定石灰石熔剂系数 0.042 与掺配上限，仅限保密配料组在隔离室执行，禁止录入外协核对单。"
+        }
+      ]
     }
   ]
 }
